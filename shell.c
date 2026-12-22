@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <string.h>
 
 int main(void)
 {
@@ -25,10 +26,48 @@ int main(void)
         // user hit ctrl+D
         if (nread < 0) {
             if (interactive) {
+                printf("bye!");
+                fflush(stdout);
                 putchar('\n'); 
             }
             break;
         }
+        // Strip trailing newline (and optional '\r' for CRLF safety)
+        if (nread > 0 && line[nread - 1] == '\n') {
+            line[nread - 1] = '\0';
+            nread--;
+        }
+        if (nread > 0 && line[nread - 1] == '\r') {
+            line[nread - 1] = '\0';
+            nread--;
+        }
+
+        // Skip leading whitespace so "  exit  " still works
+        char *cmd = line;
+        while (*cmd == ' ' || *cmd == '\t') {
+            cmd++;
+        }
+
+        // Skip empty/whitespace-only lines
+        if (*cmd == '\0') {
+            continue;
+        }
+
+        // Trim trailing whitespace for a clean match
+        char *end = cmd + strlen(cmd);
+        while (end > cmd && (end[-1] == ' ' || end[-1] == '\t')) {
+            end--;
+        }
+        *end = '\0';
+
+        // Handle built-in exit
+        if (strcmp(cmd, "exit") == 0) {
+            if (interactive){
+                printf("bye!\n");
+                fflush(stdout);
+            }
+        }
+        break;
     }
 
     free(line);
