@@ -2,10 +2,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include <sys/wait.h>
 
 static char *dup_range(const char *start, size_t len);
-char **tokenize(const char *input, size_t *out_count);
+char **tokenise(const char *input, size_t *out_count);
 void free_tokens(char **tokens);
+int execute(char **tokens);
 
 int main(void)
 {
@@ -21,7 +23,7 @@ int main(void)
             // \033[1;36m = Bold Cyan
             // \033[0m    = Reset color back to normal so user typed command isnt coloured
             printf("\033[1;36m⌘\033[0m ");
-            // force bytes out to termnial immediately
+            // force bytes out to terminal immediately
             fflush(stdout);
         }
         // read from stdin to line 
@@ -60,7 +62,7 @@ int main(void)
         // how many tokens
         size_t count = 0;
         // holds pointer to pointers of "ls", "-a"
-        char **tokens = tokenize(cmd, &count);
+        char **tokens = tokenise(cmd, &count);
         if (!tokens) {
             fprintf(stderr, "myshell: allocation failed\n");
             continue;
@@ -71,44 +73,22 @@ int main(void)
             continue;
         }
 
-        if (strcmp(tokens[0], "exit") == 0) {
-            if (interactive) {
-                printf("bye\n");
-                fflush(stdout);
-            }
-            free_tokens(tokens);
-            break;
-        }
-
         for (size_t i = 0; i < count; i++) {
             printf("tok[%zu]: %s\n", i, tokens[i]);
         }
 
+        int should_exit = execute(tokens);
         free_tokens(tokens);
-
-        // Trim trailing whitespace for a clean match
-        // eg "exit "
-        char *end = cmd + strlen(cmd);
-        while (end > cmd && (end[-1] == ' ' || end[-1] == '\t')) {
-            end--;
+        if (should_exit){
+            break;
         }
-        *end = '\0';
-
-        // Handle built-in exit
-        if (strcmp(cmd, "exit") == 0) {
-            if (interactive){
-                printf("bye!\n");
-                fflush(stdout);
-            }
-        }
-        break;
     }
 
     free(line);
     return 0;
 }
 
-// copies each token into array and add null eg ls\0
+// copies each token into new pointer and add null eg char *tok = ls\0
 static char *dup_range(const char *start, size_t len) {
     char *copy = malloc(len + 1);
     if (!copy) {
@@ -124,8 +104,8 @@ static char *dup_range(const char *start, size_t len) {
 // recieves raw input eg "ls -a" or "ls "
 // decides what to do if after space its null marking end of token or beginning of next token
 // puts each char into temp buf
-// then dup_range copies each token into array eg // eg tokens[0] = ls\0
-char **tokenize(const char *input, size_t *out_count) {
+// then copy each token pointer into array after dup_range returns pointer to token eg // eg tokens[0] = ls\0
+char **tokenise(const char *input, size_t *out_count) {
     // initial cap to hold 8 tokens
     size_t cap = 8;
     size_t count = 0;
@@ -152,6 +132,7 @@ char **tokenize(const char *input, size_t *out_count) {
             break;
         }
 
+        // track temp buf
         size_t len = 0;
         int in_token = 0;
 
@@ -164,7 +145,7 @@ char **tokenize(const char *input, size_t *out_count) {
 
             if (*p == '\\') { // '\' eg cat my'\' file.txt. escape space with '\' and keep "my file.txt" as one
                 p++;
-                if (*p == '\0') { // echo hello'\''\n' newline gets replaced with null. if at end, realloc and put
+                if (*p == '\0') { // echo hello'\''\n' newline gets replaced with null. if at end, realloc if needed and put
                     if (len + 1 >= buf_cap) {
                         buf_cap *= 2;
                         char *grown = realloc(buf, buf_cap);
@@ -223,4 +204,62 @@ void free_tokens(char **tokens) {
         free(tokens[i]);
     }
     free(tokens);
+}
+
+// command name is first token eg ls the first token
+// everything after is argument eg -a -f 
+// check if command name is a builtin first
+// if not call fork
+int execute(char **tokens) {
+
+    if (tokens == NULL || tokens[0] == NULL) {
+        return 0;
+    }
+
+    if (strcmp(tokens[0], "exit") == 0) {
+        if (isatty(STDIN_FILENO)){
+            printf("bye!\n");
+            fflush(stdout);
+        }
+        return 1;
+    } 
+    else if (strcmp(tokens[0], "cd") == 0) {
+        if (tokens[1] == NULL) {
+            fprintf(stderr, "cd: missing argument\n");
+        } else if (chdir(tokens[1]) != 0) {
+            perror("cd");
+        }
+    } 
+    else if (strcmp(tokens[0], "pwd") == 0) {
+        char cwd[1024];
+        if (getcwd(cwd, sizeof(cwd)) != NULL) {
+            printf("%s\n", cwd);
+        }
+        else {
+            perror("pwd");
+        }
+    } 
+    // Not a built-in? Run it as a normal external command!
+    else {
+        pid_t pid = fork();
+
+        if (pid < 0) {
+            perror("fork");
+            return 0;
+        }
+
+        // child process
+        else if (pid == 0) {
+            // wipe shell code and launch external program like ls
+            execvp(tokens[0], tokens);
+            perror("Command not found");
+            _exit(127);
+        } 
+        
+        else {
+            // wait for child to finish before handing back control to parent
+            wait(NULL);
+        }
+    }
+    return 0;
 }
